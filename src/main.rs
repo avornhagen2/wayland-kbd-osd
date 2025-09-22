@@ -20,6 +20,7 @@ use freetype::Library as FreeTypeLibrary; // Used for --check
 // Using items from the new modules
 use config::{
     load_and_process_config,
+    parse_color_string,
     print_overlay_config_for_check,
     simulate_text_layout, // TextCheckResult is pub from config but not used directly here
     validate_config,
@@ -48,9 +49,13 @@ struct Cli {
     #[clap(long, value_parser, default_value = "keys.toml")]
     config_path: String,
 
-    /// Run in overlay mode (requires compositor support for wlr-layer-shell)
+    /// Run in window mode instead of overlay mode
     #[clap(long)]
-    overlay: bool,
+    window: bool,
+
+    /// Window background color (only used in window mode)
+    #[clap(long, value_parser, default_value = "#000000")]
+    window_color: String,
 }
 
 fn main() {
@@ -184,6 +189,17 @@ fn main() {
     let qh = event_queue.handle();
 
     let mut app_state = AppState::new(app_config.clone());
+    app_state.window_mode = cli.window;
+    if cli.window {
+        // Parse window background color
+        match parse_color_string(&cli.window_color) {
+            Ok(color) => app_state.window_background_color = color,
+            Err(e) => {
+                log::warn!("Failed to parse window color '{}': {}. Using default black.", cli.window_color, e);
+                app_state.window_background_color = (0.0, 0.0, 0.0, 1.0);
+            }
+        }
+    }
 
     let _registry = conn.display().get_registry(&qh, ());
 
@@ -246,8 +262,8 @@ fn main() {
         .create_surface(&qh, ());
     app_state.surface = Some(surface.clone());
 
-    if cli.overlay {
-        log::info!("Overlay mode requested. Attempting to use wlr-layer-shell.");
+    if !cli.window {
+        log::info!("Overlay mode (default). Attempting to use wlr-layer-shell.");
         if let Some(layer_shell) = app_state.layer_shell.as_ref() {
             let mut selected_wl_output_proxy: Option<&wl_output::WlOutput> = None;
 
@@ -380,7 +396,7 @@ fn main() {
             app_state.layer_surface = Some(layer_surface_obj);
             log::info!("Created and configured layer surface for overlay mode.");
         } else {
-            log::error!("--overlay flag was used, but zwlr_layer_shell_v1 is not available from the compositor. Falling back to normal window mode.");
+            log::error!("Overlay mode requested (default), but zwlr_layer_shell_v1 is not available from the compositor. Falling back to window mode.");
             let xdg_surface_proxy =
                 app_state
                     .xdg_wm_base
@@ -391,7 +407,7 @@ fn main() {
             toplevel.set_title("Wayland Keyboard OSD (Fallback)".to_string());
         }
     } else {
-        log::info!("Normal window mode requested (XDG shell).");
+        log::info!("Window mode requested with --window flag (XDG shell).");
         let xdg_surface_proxy =
             app_state
                 .xdg_wm_base
@@ -409,7 +425,7 @@ fn main() {
         log::error!("Error during roundtrip after surface commit (waiting for initial configure).");
     }
 
-    if cli.overlay && app_state.layer_shell.is_some() {
+    if !cli.window && app_state.layer_shell.is_some() {
         log::info!("Initial layer surface setup complete. Attempting to configure size based on currently known screen dimensions...");
         app_state.attempt_configure_layer_surface_size();
 
