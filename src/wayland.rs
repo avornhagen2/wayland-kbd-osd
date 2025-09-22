@@ -69,6 +69,8 @@ pub struct AppState {
     pub target_output_identifier: Option<String>,
     pub identified_target_wl_output_name: Option<u32>,
     pub frame_callback: Option<wl_callback::WlCallback>,
+    pub window_mode: bool,
+    pub window_background_color: (f64, f64, f64, f64),
 }
 
 impl AppState {
@@ -106,6 +108,8 @@ impl AppState {
             target_output_identifier: app_config.overlay.screen.clone(),
             identified_target_wl_output_name: None,
             frame_callback: None,
+            window_mode: false,
+            window_background_color: (0.0, 0.0, 0.0, 1.0),
         }
     }
 
@@ -337,7 +341,10 @@ impl AppState {
             offset_y = self.cached_offset_y;
         } else {
             let (layout_w, layout_h) = self.get_key_layout_bounds(); // Use existing method
-            let padding = if self.config.overlay.size_width.is_some()
+            let padding = if self.window_mode {
+                // In window mode, always use a consistent margin
+                (width.min(height) as f32 * 0.05).max(10.0)
+            } else if self.config.overlay.size_width.is_some()
                 || self.config.overlay.size_height.is_some()
             {
                 2.0
@@ -448,12 +455,29 @@ impl AppState {
             .collect();
         // --- End of logic moved from draw::render_keyboard_to_context ---
 
-        draw::paint_all_keys(
-            &ctx,
-            &keys_to_draw,
-            &self.config.overlay.background_color_inactive,
-            &cairo_font_face,
-        );
+        // Use window background color in window mode, otherwise use overlay background
+        if self.window_mode {
+            // Draw background directly with window color
+            ctx.save().unwrap();
+            let (r, g, b, a) = self.window_background_color;
+            ctx.set_source_rgba(r, g, b, a);
+            ctx.set_operator(cairo::Operator::Source);
+            ctx.paint().expect("Cairo paint (window background) failed");
+            ctx.restore().unwrap();
+            
+            // Draw keys without background (already drawn)
+            ctx.set_font_face(&cairo_font_face);
+            for key_spec in &keys_to_draw {
+                draw::draw_single_key_cairo(&ctx, key_spec);
+            }
+        } else {
+            draw::paint_all_keys(
+                &ctx,
+                &keys_to_draw,
+                &self.config.overlay.background_color_inactive,
+                &cairo_font_face,
+            );
+        }
 
         cairo_surface.flush();
         log::debug!("Draw complete.");
